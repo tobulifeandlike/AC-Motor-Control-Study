@@ -1,0 +1,198 @@
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.animation as animation
+
+# ── Parameters ────────────────────────────────────────────────────────────────
+f  = 60                      # fundamental frequency [Hz]
+w  = 2 * np.pi * f           # angular frequency [rad/s]
+dt = 1 / (f * 100)           # time step: 100 samples per cycle
+T  = 1 / f                   # one period [s]
+t_arr = np.arange(0, T, dt)  # time array for one cycle
+
+# Clarke/space-vector operator: a = e^(j*2π/3)
+a = np.exp(1j * 2 * np.pi / 3)   # 120° phase shift operator
+
+# Unit-axis directions for fa, fb, fc in the complex plane
+axis_a = np.exp(1j * 0)              # 0°   → real axis
+axis_b = np.exp(1j * 2 * np.pi / 3) # 120° CCW
+axis_c = np.exp(1j * 4 * np.pi / 3) # 240° CCW
+
+# ── Figure / axes setup ───────────────────────────────────────────────────────
+fig, axes = plt.subplots(1, 2, figsize=(14, 7))
+fig.patch.set_facecolor('#0d1117')   # dark background
+
+ax_vec = axes[0]    # left: space-vector phasor diagram
+ax_time = axes[1]   # right: time-domain waveforms
+
+for ax in axes:
+    ax.set_facecolor('#0d1117')
+    ax.tick_params(colors='#aaaaaa')
+    for spine in ax.spines.values():
+        spine.set_edgecolor('#333333')
+
+# ── Left axes: phasor / space-vector plot ────────────────────────────────────
+ax_vec.set_xlim(-1.6, 1.6)
+ax_vec.set_ylim(-1.6, 1.6)
+ax_vec.set_aspect('equal')
+ax_vec.set_title('Space Vector in αβ Plane', color='white', fontsize=13)
+ax_vec.axhline(0, color='#333333', lw=0.8)
+ax_vec.axvline(0, color='#333333', lw=0.8)
+ax_vec.set_xlabel('α (real)', color='#aaaaaa')
+ax_vec.set_ylabel('β (imag)', color='#aaaaaa')
+
+# draw static axis labels (fa@0°, fb@120°, fc@240°)
+for angle, label, col in zip([0, 120, 240],
+                               ['fa axis (0°)', 'fb axis (120°)', 'fc axis (240°)'],
+                               ['#ff6b6b', '#6bff8e', '#6baeff']):
+    theta = np.deg2rad(angle)
+    ax_vec.annotate('', xy=(1.4*np.cos(theta), 1.4*np.sin(theta)),
+                    xytext=(0, 0),
+                    arrowprops=dict(arrowstyle='->', color=col, lw=0.8, alpha=0.3))
+    ax_vec.text(1.48*np.cos(theta), 1.48*np.sin(theta), label,
+                color=col, fontsize=7, ha='right', va='top', alpha=0.5)
+
+# unit circle (locus of space vector tip)
+theta_circ = np.linspace(0, 2*np.pi, 300)
+ax_vec.plot(np.cos(theta_circ), np.sin(theta_circ),
+            '--', color='#444444', lw=0.8)
+
+# quiver arrows: fa_vec, fb_vec, fc_vec, Fabc
+col_a, col_b, col_c, col_sv = '#ff6b6b', '#6bff8e', '#6baeff', '#ffffff'
+
+# helper: draw a 2-D arrow from origin
+def make_arrow(ax, color, lw=2.0, alpha=1.0):
+    return ax.annotate('', xy=(0, 0), xytext=(0, 0),
+                        arrowprops=dict(arrowstyle='->', color=color,
+                                        lw=lw, alpha=alpha,
+                                        mutation_scale=15))
+
+arrow_fa  = make_arrow(ax_vec, col_a,  lw=1.8, alpha=0.85)
+arrow_fb  = make_arrow(ax_vec, col_b,  lw=1.8, alpha=0.85)
+arrow_fc  = make_arrow(ax_vec, col_c,  lw=1.8, alpha=0.85)
+arrow_sv  = make_arrow(ax_vec, col_sv, lw=2.5)
+
+# text labels on arrows
+txt_fa = ax_vec.text(0, 0, 'fa', color=col_a,  fontsize=9)
+txt_fb = ax_vec.text(0, 0, 'fb', color=col_b,  fontsize=9)
+txt_fc = ax_vec.text(0, 0, 'fc', color=col_c,  fontsize=9)
+txt_sv = ax_vec.text(0, 0, 'F', color=col_sv, fontsize=10, fontweight='bold')
+
+# trace of space vector tip (last N steps)
+TRACE_LEN = 60                          # show last 60 frames as tail
+sv_trace_x = np.zeros(TRACE_LEN)       # circular buffer x
+sv_trace_y = np.zeros(TRACE_LEN)       # circular buffer y
+trace_line, = ax_vec.plot([], [], '-', color='#ffffff', lw=0.8, alpha=0.4)
+
+# ── Right axes: time-domain waveforms ────────────────────────────────────────
+ax_time.set_xlim(0, T * 1000)          # x in milliseconds
+ax_time.set_ylim(-1.3, 1.3)
+ax_time.set_title('Three-Phase Waveforms', color='white', fontsize=13)
+ax_time.set_xlabel('Time [ms]', color='#aaaaaa')
+ax_time.set_ylabel('Amplitude', color='#aaaaaa')
+ax_time.axhline(0, color='#333333', lw=0.5)
+
+# full-cycle background curves (static, faint)
+fa_full = np.cos(w * t_arr)
+fb_full = np.cos(w * t_arr - 2*np.pi/3)
+fc_full = np.cos(w * t_arr - 4*np.pi/3)
+
+ax_time.plot(t_arr*1000, fa_full, color=col_a, lw=0.6, alpha=0.25)
+ax_time.plot(t_arr*1000, fb_full, color=col_b, lw=0.6, alpha=0.25)
+ax_time.plot(t_arr*1000, fc_full, color=col_c, lw=0.6, alpha=0.25)
+
+# moving dot on each waveform
+dot_fa, = ax_time.plot([], [], 'o', color=col_a, ms=7)
+dot_fb, = ax_time.plot([], [], 'o', color=col_b, ms=7)
+dot_fc, = ax_time.plot([], [], 'o', color=col_c, ms=7)
+
+# vertical time cursor
+time_cursor = ax_time.axvline(0, color='#888888', lw=0.8, linestyle='--')
+
+# legend
+ax_time.legend(['fa = cos(ωt)', 'fb = cos(ωt−120°)', 'fc = cos(ωt−240°)'],
+               facecolor='#1a1a2e', edgecolor='#333333',
+               labelcolor='white', fontsize=8, loc='upper right')
+
+# time display
+time_txt = ax_vec.text(-1.55, 1.45, '', color='#aaaaaa', fontsize=8)
+
+# ── Update function ───────────────────────────────────────────────────────────
+def update(frame):
+    t = t_arr[frame]            # current time
+
+    # ── instantaneous phase values ──────────────────────────────────────────
+    fa_val = np.cos(w * t)                  # scalar amplitude of fa
+    fb_val = np.cos(w * t - 2*np.pi/3)     # scalar amplitude of fb
+    fc_val = np.cos(w * t - 4*np.pi/3)     # scalar amplitude of fc
+
+    # ── component vectors in αβ plane ──────────────────────────────────────
+    # each component = scalar * unit axis direction
+    va = fa_val * axis_a        # complex phasor for fa contribution
+    vb = fb_val * axis_b        # complex phasor for fb contribution
+    vc = fc_val * axis_c        # complex phasor for fc contribution
+
+    # ── space vector (Clarke equivalent, stationary frame) ─────────────────
+    # Fabc = (2/3)*(fa + a*fb + a²*fc)
+    sv = (2/3) * (fa_val + a * fb_val + (a**2) * fc_val)  # complex number
+
+    # ── update arrows ───────────────────────────────────────────────────────
+    def set_arrow(ann, tip_complex):
+        # annotation: xy = arrowhead, xytext = tail (origin)
+        ann.set_position((0, 0))                     # tail at origin
+        ann.xy = (tip_complex.real, tip_complex.imag) # head at tip
+
+    set_arrow(arrow_fa, va)
+    set_arrow(arrow_fb, vb)
+    set_arrow(arrow_fc, vc)
+    set_arrow(arrow_sv, sv)
+
+    # ── label positions (slightly beyond tip) ───────────────────────────────
+    off = 0.08   # label offset
+    txt_fa.set_position((va.real + off*np.cos(0),          va.imag + off*np.sin(0)))
+    txt_fb.set_position((vb.real + off*np.cos(2*np.pi/3),  vb.imag + off*np.sin(2*np.pi/3)))
+    txt_fc.set_position((vc.real + off*np.cos(4*np.pi/3),  vc.imag + off*np.sin(4*np.pi/3)))
+    txt_sv.set_position((sv.real + 0.05, sv.imag + 0.05))
+
+    # ── space-vector trace (circular buffer) ────────────────────────────────
+    idx = frame % TRACE_LEN                # buffer index
+    sv_trace_x[idx] = sv.real
+    sv_trace_y[idx] = sv.imag
+    # reorder so oldest → newest
+    order = np.roll(np.arange(TRACE_LEN), -(idx+1))
+    trace_line.set_data(sv_trace_x[order], sv_trace_y[order])
+
+    # ── time-domain dots ────────────────────────────────────────────────────
+    t_ms = t * 1000   # convert to ms for x-axis
+    dot_fa.set_data([t_ms], [fa_val])
+    dot_fb.set_data([t_ms], [fb_val])
+    dot_fc.set_data([t_ms], [fc_val])
+    time_cursor.set_xdata([t_ms])
+
+    # ── time stamp display ──────────────────────────────────────────────────
+    time_txt.set_text(f't = {t*1000:.2f} ms\n|F| = {abs(sv):.3f}')
+
+    return (arrow_fa, arrow_fb, arrow_fc, arrow_sv,
+            txt_fa, txt_fb, txt_fc, txt_sv,
+            trace_line, dot_fa, dot_fb, dot_fc,
+            time_cursor, time_txt)
+
+# ── Animate ───────────────────────────────────────────────────────────────────
+N_frames = len(t_arr)
+ani = animation.FuncAnimation(
+    fig, update,
+    frames=N_frames,        # one full cycle
+    interval=20,            # ~50 fps display
+    blit=True               # only redraw changed artists
+)
+
+plt.tight_layout()
+
+# ── Colab-compatible display ───────────────────────────────────────────────────
+try:
+    from IPython.display import HTML, display   # available in Colab / Jupyter
+    html_anim = ani.to_jshtml()                 # convert animation to JS-based HTML
+    display(HTML(html_anim))                    # render inline in notebook
+    plt.close(fig)                              # close static figure to avoid duplicate
+except ImportError:
+    # fallback: normal desktop window
+    plt.show()
