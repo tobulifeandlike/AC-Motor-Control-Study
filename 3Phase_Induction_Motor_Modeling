@@ -1,0 +1,111 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.integrate import solve_ivp
+
+#Define Induction_Motor class to create induction motor object
+class Induction_Motor:
+  #Basic parameters/properties
+  def __init__(self, Rs, Rr, Ls, Lr, Lm, pole, J, B):
+    self.Rs = Rs
+    self.Rr = Rr
+    self.Ls = Ls
+    self.Lr = Lr
+    self.Lm = Lm
+    self.pole = pole
+    self.J = J
+    self.B = B
+    self.w = Ls*Lr-Lm**2
+    self.Lsigma = self.w/Lr
+    self.K1 = (-Rs*Lr**2-Rr*Lm**2)/(Lr*self.w)
+    self.K2 = (Rr*Lm)/(Lr*self.w)
+    self.K3 = Lm/self.w
+    self.K4 = Lr/self.w
+    self.K5 = Rr*Lm/Lr
+    self.K6 = -Rr/Lr
+  #Convert the space vector in abc framework to αβ framework
+  #Three phase physical parameters should be balanced
+  def clarke(self, fa, fb, fc):
+    f_abc = np.array([fa,fb,fc])
+    T_clarke = (2/3)*np.array([[1, -1/2, -1/2],[0, np.sqrt(3)/2, -np.sqrt(3)/2]])
+    f_clarke = T_clarke@f_abc
+    f_alpha, f_beta = f_clarke[0], f_clarke[1]
+    return f_alpha, f_beta
+
+  def inverse_clarke(self, f_alpha, f_beta):
+    f_clarke = np.array([f_alpha,f_beta])
+    T_clarke_inv = np.array([[1, 0],[-1/2, np.sqrt(3)/2],[-1/2, -np.sqrt(3)/2]])
+    f_abc = T_clarke_inv@f_clarke
+    fa, fb, fc = f_abc[0], f_abc[1], f_abc[2]
+    return fa, fb, fc
+
+  #Convert the space vector in static αβ framework to rotating dq framework
+  def park(self, f_alpha, f_beta, theta):
+    f_park = np.array([f_alpha*np.cos(theta)+f_beta*np.sin(theta), -f_alpha*np.sin(theta)+f_beta*np.cos(theta)])
+    fd, fq = f_park[0], f_park[1]
+    return fd, fq
+
+  def inverse_park(self, fd, fq, theta):
+    f_park_inv = np.array([fd*np.cos(theta)-fq*np.sin(theta), fd*np.sin(theta)+fq*np.cos(theta)])
+    f_alpha, f_beta = f_park_inv[0], f_park_inv[1]
+    return f_alpha, f_beta
+
+  #State derivative function: x = [i_sa, i_sb, phi_ra, phi_rb, w_rm]
+  def dynamics(self, t, x, va_f, vb_f, vc_f, Tl_f):
+    isa, isb, pra, prb, wrm = x                   #5 states, no theta
+    va, vb, vc = va_f(t), vb_f(t), vc_f(t)
+    v_alpha, v_beta = self.clarke(va, vb, vc)
+    we = self.pole*wrm/2
+    d_isa = self.K1*isa + self.K2*pra + self.K3*we*prb + self.K4*v_alpha
+    d_isb = self.K1*isb - self.K3*we*pra + self.K2*prb + self.K4*v_beta
+    d_pra = self.K5*isa + self.K6*pra - we*prb
+    d_prb = self.K5*isb + we*pra + self.K6*prb
+    Te = (3*self.pole*self.Lm)/(4*self.Lr)*(isb*pra - isa*prb)
+    d_wrm = (Te - Tl_f(t) - self.B*wrm)/self.J
+    return [d_isa, d_isb, d_pra, d_prb, d_wrm]   #5 derivatives
+
+  #Simulate: t is the time array, va/vb/vc/Tl are FUNCTIONS of time
+  def sim(self, t, va_f, vb_f, vc_f, Tl_f, ws, x0=None):
+    if x0 is None:
+      x0 = [0.0]*5                                        #5 states
+    sol = solve_ivp(self.dynamics, (t[0], t[-1]), x0, t_eval=t,
+                    args=(va_f, vb_f, vc_f, Tl_f),
+                    method='RK45', max_step=1e-4)
+    isa, isb = sol.y[0], sol.y[1]
+    wrm = sol.y[4]
+    theta = (ws * sol.t) % (2*np.pi)                                     #Supply angle, NOT integrated wrm
+    v_alpha, v_beta = self.clarke(va_f(sol.t), vb_f(sol.t), vc_f(sol.t))
+    isd, isq = self.park(isa, isb, theta)
+    ia_r, ib_r = self.inverse_park(isd, isq, theta)
+    ia, ib, ic = self.inverse_clarke(ia_r, ib_r)
+    return sol.t, v_alpha, v_beta, isd, isq, wrm, ia, ib, ic
+
+
+if __name__ == '__main__':
+  #This block runs ONLY when the file is executed directly, not when imported as a module
+  m = Induction_Motor(Rs=0.8, Rr=0.6, Ls=0.085, Lr=0.085, Lm=0.082,
+                      pole=4, J=0.033, B=0.00825)
+  w = 2*np.pi*50
+  va = lambda t: 220*np.sqrt(2)*np.sin(w*t)
+  vb = lambda t: 220*np.sqrt(2)*np.sin(w*t - 2*np.pi/3)
+  vc = lambda t: 220*np.sqrt(2)*np.sin(w*t - 4*np.pi/3)
+  Tl = lambda t: 8
+  t = np.linspace(0, 0.5, 5000)
+
+  tt, v_alpha, v_beta, isd, isq, wrm, ia, ib, ic = m.sim(t, va, vb, vc, Tl, ws=w)
+
+  fig, ax = plt.subplots(4, 1, figsize=(10, 12), sharex=True)
+  ax[0].plot(tt, v_alpha, label='vs_alpha')
+  ax[0].plot(tt, v_beta, label='vs_beta')
+  ax[0].set_ylabel('V'); ax[0].legend(); ax[0].set_title('Stator voltage (alpha-beta)')
+  ax[1].plot(tt, isd, label='i_sd')
+  ax[1].plot(tt, isq, label='i_sq')
+  ax[1].set_ylabel('A'); ax[1].legend(); ax[1].set_title('Stator current (dq)')
+  ax[2].plot(tt, wrm)
+  ax[2].set_ylabel('rad/s'); ax[2].set_title('Rotor speed w_rm')
+  ax[3].plot(tt, ia, label='ia')
+  ax[3].plot(tt, ib, label='ib')
+  ax[3].plot(tt, ic, label='ic')
+  ax[3].set_ylabel('A'); ax[3].set_xlabel('t (s)'); ax[3].legend()
+  ax[3].set_title('Three-phase stator currents')
+  plt.tight_layout()
+  plt.show()
